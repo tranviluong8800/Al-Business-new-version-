@@ -1,4 +1,3 @@
-
 name: Build Android APK
 
 on:
@@ -25,12 +24,11 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Setup Node.js
+      # 2. Setup Node.js (disabled npm cache because no lock file)
       - name: Set up Node.js 24
         uses: actions/setup-node@v4
         with:
           node-version: '24'
-          cache: npm
 
       # 3. Setup Java 21
       - name: Set up Java 21
@@ -64,8 +62,7 @@ jobs:
 
           yes | "$SDKMANAGER" --licenses || true
 
-          "$SDKMANAGER" --install \
-            "platform-tools"
+          "$SDKMANAGER" --install "platform-tools"
 
       # 6. Cache Gradle
       - name: Cache Gradle packages
@@ -82,8 +79,13 @@ jobs:
       - name: Install dependencies
         run: |
           if [ -f package-lock.json ]; then
+            echo "Found package-lock.json. Using npm ci."
+            npm ci --legacy-peer-deps
+          elif [ -f npm-shrinkwrap.json ]; then
+            echo "Found npm-shrinkwrap.json. Using npm ci."
             npm ci --legacy-peer-deps
           else
+            echo "No npm lock file found. Using npm install."
             npm install --legacy-peer-deps
           fi
 
