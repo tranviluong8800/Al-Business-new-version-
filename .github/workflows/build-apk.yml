@@ -1,3 +1,4 @@
+
 name: Build Android APK
 
 on:
@@ -19,12 +20,16 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
 
+    env:
+      ANDROID_HOME: /usr/local/lib/android/sdk
+      ANDROID_SDK_ROOT: /usr/local/lib/android/sdk
+
     steps:
       # 1. Download source code
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      # 2. Setup Node.js (disabled npm cache because no lock file)
+      # 2. Setup Node.js 24
       - name: Set up Node.js 24
         uses: actions/setup-node@v4
         with:
@@ -37,34 +42,34 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      # 4. Setup Android SDK
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
-      # 5. Configure Android SDK packages
-      - name: Install Android SDK components
+      # 4. Configure preinstalled Android SDK
+      # Do not use setup-android action or install obsolete tools package
+      - name: Configure Android SDK
         run: |
           echo "ANDROID_HOME=$ANDROID_HOME"
           echo "ANDROID_SDK_ROOT=$ANDROID_SDK_ROOT"
 
-          SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-
-          if [ ! -f "$SDKMANAGER" ]; then
-            SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -name sdkmanager -type f | head -n 1)"
-          fi
-
-          if [ -z "$SDKMANAGER" ] || [ ! -f "$SDKMANAGER" ]; then
-            echo "ERROR: Android SDK sdkmanager not found"
+          if [ ! -d "$ANDROID_HOME" ]; then
+            echo "ERROR: Android SDK directory not found"
             exit 1
           fi
 
-          echo "Using sdkmanager: $SDKMANAGER"
+          if [ ! -d "$ANDROID_HOME/platform-tools" ]; then
+            echo "ERROR: Android platform-tools not found"
+            exit 1
+          fi
 
-          yes | "$SDKMANAGER" --licenses || true
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
 
-          "$SDKMANAGER" --install "platform-tools"
+          echo "Installed Android platforms:"
+          ls -la "$ANDROID_HOME/platforms/" || true
 
-      # 6. Cache Gradle
+          echo "Installed Android build tools:"
+          ls -la "$ANDROID_HOME/build-tools/" || true
+
+          echo "Android SDK configured successfully."
+
+      # 5. Cache Gradle
       - name: Cache Gradle packages
         uses: actions/cache@v4
         with:
@@ -75,40 +80,39 @@ jobs:
           restore-keys: |
             gradle-${{ runner.os }}-
 
-      # 7. Install npm dependencies
+      # 6. Install npm dependencies
       - name: Install dependencies
         run: |
           if [ -f package-lock.json ]; then
-            echo "Found package-lock.json. Using npm ci."
             npm ci --legacy-peer-deps
           elif [ -f npm-shrinkwrap.json ]; then
-            echo "Found npm-shrinkwrap.json. Using npm ci."
             npm ci --legacy-peer-deps
           else
-            echo "No npm lock file found. Using npm install."
             npm install --legacy-peer-deps
           fi
 
-      # 8. Check project scripts
+      # 7. Verify project scripts
       - name: Verify package scripts
         run: |
           node -e "
           const p = require('./package.json');
+
           if (!p.scripts || !p.scripts.build) {
             console.error('Missing npm build script');
             process.exit(1);
           }
-          console.log('Build script:', p.scripts.build);
-          console.log('Lint script:', p.scripts?.lint || 'Not configured');
+
+          console.log('Build:', p.scripts.build);
+          console.log('Lint:', p.scripts?.lint || 'Not configured');
           "
 
-      # 9. Build web application
+      # 8. Build web application
       - name: Build web bundle
         run: |
           if npm run | grep -qE '^[[:space:]]+lint'; then
             npm run lint
           else
-            echo "No lint script configured, skipping lint."
+            echo "Lint script not configured. Skipping."
           fi
 
           npm run build
@@ -116,14 +120,14 @@ jobs:
           test -f dist/index.html
           rm -f dist/*.zip
 
-      # 10. Verify Capacitor configuration
+      # 9. Verify Capacitor
       - name: Verify Capacitor
         run: |
           test -d android
           npx cap --version
           npx cap sync android
 
-      # 11. Verify latest web assets
+      # 10. Verify latest Android assets
       - name: Verify latest Android assets
         run: |
           test -f android/app/src/main/assets/public/index.html
@@ -136,26 +140,30 @@ jobs:
           echo "Latest web assets verified."
           ls -lh android/app/src/main/assets/public/
 
-      # 12. Verify Gradle wrapper
+      # 11. Verify Gradle wrapper
       - name: Verify Gradle wrapper
         run: |
           test -f android/gradlew
           test -f android/gradle/wrapper/gradle-wrapper.jar
+
           chmod +x android/gradlew
 
           cat android/gradle/wrapper/gradle-wrapper.properties
 
-      # 13. Verify Java and Android environment
+      # 12. Verify build environment
       - name: Verify build environment
         run: |
           java -version
           node --version
           npm --version
 
+          echo "Android SDK:"
+          echo "$ANDROID_HOME"
+
           cd android
           ./gradlew --version
 
-      # 14. Clean and build APK
+      # 13. Clean and build APK
       - name: Clean and Build Debug APK
         working-directory: android
         run: |
@@ -164,7 +172,7 @@ jobs:
             --stacktrace \
             --warning-mode all
 
-      # 15. Verify APK
+      # 14. Verify APK output
       - name: Verify APK output
         run: |
           APK="android/app/build/outputs/apk/debug/app-debug.apk"
@@ -175,9 +183,10 @@ jobs:
             exit 1
           fi
 
+          echo "APK successfully generated:"
           ls -lh "$APK"
 
-      # 16. Upload APK
+      # 15. Upload APK
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
         with:
@@ -186,7 +195,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      # 17. Upload diagnostic logs if build fails
+      # 16. Upload diagnostic logs if build fails
       - name: Upload build diagnostics
         if: failure()
         uses: actions/upload-artifact@v4
